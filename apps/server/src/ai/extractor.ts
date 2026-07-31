@@ -1,0 +1,29 @@
+import OpenAI from 'openai';
+import { extractionSchemaV1, type SubscriptionExtraction } from '@subsave/shared';
+import { config } from '../config.js'; import { EXTRACTION_PROMPT, PROMPT_VERSION } from './prompt-v1.js'; import { estimateCost } from './pricing.js';
+
+export type ExtractionInput={buffer:Buffer;mimeType:string;filename:string};
+export type ExtractionOutput={data:SubscriptionExtraction;meta:{model:string;inputTokens?:number;outputTokens?:number;cachedInputTokens?:number;estimatedCostUsd?:number;requestId?:string}};
+export interface SubscriptionDocumentExtractor { extract(input:ExtractionInput,correction?:boolean):Promise<ExtractionOutput|{raw:unknown;meta:ExtractionOutput['meta']}>; }
+
+const fixture:SubscriptionExtraction={documentType:'invoice',category:'mobile',providerName:'Alpha Mobile',planName:'Everyday 300',billingFrequency:'monthly',currency:'ILS',recurringPrice:79.9,numberOfLines:1,dataAllowanceGb:300,internetSpeedMbps:null,contractEndDate:null,discountEndDate:null,cancellationFee:null,activationFee:null,equipmentFeeMonthly:null,includedFeatures:['5G','Voicemail'],additionalFees:[],fieldConfidence:{providerName:.96,recurringPrice:.93,billingFrequency:.95,numberOfLines:.85,dataAllowanceGb:.84},overallConfidence:.91,warnings:[],evidence:[{field:'recurringPrice',text:'Monthly plan charge: 79.90 ILS',page:1}]};
+export class MockExtractor implements SubscriptionDocumentExtractor {
+  async extract(_input:ExtractionInput,correction=false):Promise<ExtractionOutput|{raw:unknown;meta:ExtractionOutput['meta']}>{const meta={model:'mock-v1',inputTokens:0,outputTokens:0,estimatedCostUsd:0};switch(config.MOCK_AI_SCENARIO){case'low_confidence':return{data:{...fixture,overallConfidence:.48,warnings:['The recurring charge is unclear']},meta};case'invalid':return correction?{raw:{still:'invalid'},meta}:{raw:{recurringPrice:'seventy'},meta};case'timeout':await new Promise((_,reject)=>setTimeout(()=>reject(Object.assign(new Error('Mock timeout'),{code:'ETIMEDOUT'})),20));throw new Error('unreachable');case'rate_limit':throw Object.assign(new Error('Mock rate limit'),{code:'RATE_LIMIT'});case'failure':throw new Error('Mock extraction failure');default:return{data:fixture,meta};}}
+}
+
+export class OpenAIExtractor implements SubscriptionDocumentExtractor {
+  private client=new OpenAI({apiKey:config.OPENAI_API_KEY});
+  async extract(input:ExtractionInput,correction=false):Promise<ExtractionOutput|{raw:unknown;meta:ExtractionOutput['meta']}>{
+    const schema=(extractionSchemaV1 as unknown as {_def:{}}); // Runtime JSON schema is expressed explicitly to keep Zod as the final trust boundary.
+    void schema;
+    const jsonSchema={type:'object',additionalProperties:false,required:['documentType','category','providerName','planName','billingFrequency','currency','recurringPrice','numberOfLines','dataAllowanceGb','internetSpeedMbps','contractEndDate','discountEndDate','cancellationFee','activationFee','equipmentFeeMonthly','includedFeatures','additionalFees','fieldConfidence','overallConfidence','warnings','evidence'],properties:{documentType:{type:'string',enum:['invoice','receipt','contract','plan_summary','unknown']},category:{type:['string','null'],enum:['mobile','internet','television','streaming','insurance','gym','software','electricity','other',null]},providerName:{type:['string','null']},planName:{type:['string','null']},billingFrequency:{type:['string','null'],enum:['monthly','annual','other',null]},currency:{type:['string','null']},recurringPrice:{type:['number','null']},numberOfLines:{type:['integer','null']},dataAllowanceGb:{type:['number','null']},internetSpeedMbps:{type:['number','null']},contractEndDate:{type:['string','null']},discountEndDate:{type:['string','null']},cancellationFee:{type:['number','null']},activationFee:{type:['number','null']},equipmentFeeMonthly:{type:['number','null']},includedFeatures:{type:'array',items:{type:'string'}},additionalFees:{type:'array',items:{type:'object',additionalProperties:false,required:['label','amount','frequency'],properties:{label:{type:'string'},amount:{type:['number','null']},frequency:{type:'string',enum:['one_time','monthly','annual','unknown']}}}},fieldConfidence:{type:'object',additionalProperties:{type:'number'}},overallConfidence:{type:'number'},warnings:{type:'array',items:{type:'string'}},evidence:{type:'array',items:{type:'object',additionalProperties:false,required:['field','text','page'],properties:{field:{type:'string'},text:{type:'string'},page:{type:['integer','null']}}}}}};
+    const fileData=`data:${input.mimeType};base64,${input.buffer.toString('base64')}`;
+    const documentContent=input.mimeType==='application/pdf'?{type:'input_file',filename:input.filename,file_data:fileData}:{type:'input_image',image_url:fileData,detail:'auto'};
+    const response=await this.client.responses.create({model:config.OPENAI_EXTRACTION_MODEL,input:[{role:'user',content:[{type:'input_text',text:`${EXTRACTION_PROMPT}${correction?'\nA prior response failed validation. Correct it and obey every schema constraint.':''}`},documentContent]}],text:{format:{type:'json_schema',name:'subscription_extraction_v1',strict:true,schema:jsonSchema}}} as never);
+    const raw=JSON.parse(response.output_text); const usage=response.usage; const cached=usage?.input_tokens_details?.cached_tokens??0;
+    const meta={model:config.OPENAI_EXTRACTION_MODEL,inputTokens:usage?.input_tokens,outputTokens:usage?.output_tokens,cachedInputTokens:cached,estimatedCostUsd:estimateCost(config.OPENAI_EXTRACTION_MODEL,usage?.input_tokens,usage?.output_tokens,cached),requestId:response._request_id??undefined};
+    const parsed=extractionSchemaV1.safeParse(raw); return parsed.success?{data:parsed.data,meta}:{raw,meta};
+  }
+}
+export const extractor:SubscriptionDocumentExtractor=config.AI_PROVIDER==='openai'?new OpenAIExtractor():new MockExtractor();
+export {PROMPT_VERSION};

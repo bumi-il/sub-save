@@ -1,0 +1,3 @@
+import { defineStore } from 'pinia'; import { api } from '@/api';
+type User={id:string;email:string;role:'user'|'admin';displayName?:string};
+export const useAuthStore=defineStore('auth',{state:()=>({user:null as User|null,ready:false}),getters:{isAdmin:s=>s.user?.role==='admin'},actions:{async load(){try{this.user=(await api.get('/auth/me')).data.data;}catch{this.user=null;}finally{this.ready=true;}},async login(email:string,password:string){this.user=(await api.post('/auth/login',{email,password})).data.data;},async register(email:string,password:string,displayName:string){this.user=(await api.post('/auth/register',{email,password,displayName})).data.data;},async logout(){await api.post('/auth/logout');this.user=null;}}});

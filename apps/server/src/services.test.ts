@@ -1,0 +1,2 @@
+import { describe,expect,it } from 'vitest'; import { validateFile } from './services.js';
+describe('upload validation',()=>{it('checks bytes, not just the declared MIME type',()=>{expect(()=>validateFile({mimetype:'image/png',buffer:Buffer.from('fake')} as Express.Multer.File)).toThrow(/signature/);expect(()=>validateFile({mimetype:'text/plain',buffer:Buffer.from('text')} as Express.Multer.File)).toThrow(/Unsupported/);});});

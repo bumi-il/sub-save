@@ -1,0 +1,2 @@
+import { describe,expect,it } from 'vitest'; import Upload from './Upload.vue'; import { mountTest } from './test-utils';
+describe('Upload form',()=>{it('documents accepted formats and privacy',async()=>{const{host}=await mountTest(Upload);expect(host.textContent).toContain('PDF · JPG · PNG · WEBP');expect(host.textContent).toMatch(/only the document/i);expect(host.querySelector('input[type=file]')?.getAttribute('accept')).toContain('application/pdf');});});

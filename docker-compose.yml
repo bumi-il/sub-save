@@ -1,0 +1,30 @@
+services:
+  mongo:
+    image: mongo:7-jammy
+    restart: unless-stopped
+    ports: ["27017:27017"]
+    volumes: ["mongo_data:/data/db"]
+    healthcheck: { test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"], interval: 5s, timeout: 3s, retries: 20 }
+  server:
+    build: { context: ., dockerfile: apps/server/Dockerfile }
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      CLIENT_URL: http://localhost:8080
+      MONGODB_URI: mongodb://mongo:27017/subscription_savings
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_EXTRACTION_MODEL: ${OPENAI_EXTRACTION_MODEL:-gpt-5.6-luna}
+      LOCAL_UPLOAD_DIRECTORY: /app/data/uploads
+    depends_on: { mongo: { condition: service_healthy } }
+    volumes: ["upload_data:/app/data/uploads"]
+    ports: ["3000:3000"]
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>{if(!r.ok)process.exit(1)})"], interval: 10s, timeout: 3s, retries: 10 }
+  client:
+    build: { context: ., dockerfile: apps/client/Dockerfile }
+    restart: unless-stopped
+    depends_on: { server: { condition: service_healthy } }
+    ports: ["8080:80"]
+volumes: { mongo_data: {}, upload_data: {} }
